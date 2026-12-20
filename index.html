@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>Task manager (SQLite)</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; background: #f7f9fc; }
+        .task { display: flex; align-items: center; gap: 10px; padding: 10px; margin: 8px 0; background: #fff; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
+        .task.done .title { text-decoration: line-through; color: #888; }
+        .title { flex: 1; }
+        .error { color: #c62828; margin-top: 12px; }
+        button { padding: 6px 10px; }
+    </style>
+</head>
+<body>
+<div style="margin: 12px 0;">
+    <input type="text" id="searchQ" placeholder="Поиск по названию">
+    <select id="searchStatus">
+        <option value="all" selected>Все</option>
+        <option value="active">Активные</option>
+        <option value="completed">Выполненные</option>
+    </select>
+    <button type="button" onclick="loadTasks()">Применить</button>
+</div>
+    <h1>Список задач</h1>
+    <div id="tasks"></div>
+    <h2>Добавить задачу</h2>
+    <form id="taskForm">
+        <input type="text" id="taskTitle" placeholder="Название задачи" maxlength="200" required>
+        <button type="submit">Добавить</button>
+    </form>
+    <div id="error" class="error"></div>
+    <script>
+        const errorBox = document.getElementById('error');
+        function showError(msg) {
+            errorBox.textContent = msg || '';
+        }
+        let currentPage = 1;
+let currentLimit = 10;
+async function loadTasks() {
+    const q = document.getElementById('searchQ').value.trim();
+    const status = document.getElementById('searchStatus').value;
+    const params = new URLSearchParams();
+    if (q) params.set('q', q);
+    if (status && status !== 'all') params.set('status', status);
+    const res = await fetch('/api/tasks?' + params.toString());
+    const tasks = await res.json();
+    const container = document.getElementById('tasks');
+    if (!tasks.length) {
+        container.innerHTML = '<p>Задачи не найдены</p>';
+        return;
+    }
+    container.innerHTML = tasks.map(t => `
+        <div class="task ${t.completed ? 'done' : ''}" data-id="${t.id}">
+            <input type="checkbox" ${t.completed ? 'checked' : ''} onchange="toggleTask(${t.id}, this.checked)">
+            <span class="title">${t.id}. ${t.title}</span>
+            <button onclick="editTask(${t.id})">Редактировать</button>
+            <button onclick="deleteTask(${t.id})">Удалить</button>
+        </div>
+    `).join('');
+}
+        async function toggleTask(id, completed) {
+            showError('');
+            const res = await fetch(`/api/tasks/${id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ completed })
+            });
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                showError(data.error || 'Ошибка обновления');
+            }
+            loadTasks();
+        }
+        async function editTask(id) {
+            showError('');
+            const newTitle = prompt('Новое название задачи:');
+            if (newTitle === null) return;
+            const res = await fetch(`/api/tasks/${id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title: newTitle })
+            });
+            if (!res.ok) {
+                const data = await res.json().catch(() => ({}));
+                showError(data.error || 'Ошибка редактирования');
+            }
+            loadTasks();
+        }
+        async function deleteTask(id) {
+            showError('');
+            if (!confirm('Удалить задачу?')) return;
+            const res = await fetch(`/api/tasks/${id}`, { method: 'DELETE' });
+            if (!res.ok && res.status !== 204) {
+                const data = await res.json().catch(() => ({}));
+                showError(data.error || 'Ошибка удаления');
+            }
+            loadTasks();
+        }
+        document.getElementById('taskForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            showError('');
+            const title = document.getElementById('taskTitle').value;
+            const res = await fetch('/api/tasks', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title })
+            });
+            if (res.ok) {
+                document.getElementById('taskTitle').value = '';
+                loadTasks();
+            } else {
+                const data = await res.json().catch(() => ({}));
+                showError(data.error || 'Ошибка добавления');
+            }
+        });
+        loadTasks();
+</script>
+</body>
+</html>
