@@ -2,28 +2,48 @@
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
-    <title>Task manager (SQLite)</title>
+    <title>Task manager (SQLite + search + pagination + stats)</title>
     <style>
         body { font-family: Arial, sans-serif; margin: 40px; background: #f7f9fc; }
         .task { display: flex; align-items: center; gap: 10px; padding: 10px; margin: 8px 0; background: #fff; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.06); }
         .task.done .title { text-decoration: line-through; color: #888; }
         .title { flex: 1; }
         .error { color: #c62828; margin-top: 12px; }
-        button { padding: 6px 10px; }
+        button { padding: 6px 10px; cursor: pointer; }
+        button:disabled { opacity: 0.5; cursor: default; }
+        .toolbar { margin: 12px 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+        .stats { margin: 12px 0; font-weight: bold; }
+        .pager { margin-top: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
     </style>
 </head>
 <body>
-<div style="margin: 12px 0;">
-    <input type="text" id="searchQ" placeholder="Поиск по названию">
-    <select id="searchStatus">
-        <option value="all" selected>Все</option>
-        <option value="active">Активные</option>
-        <option value="completed">Выполненные</option>
-    </select>
-    <button type="button" onclick="loadTasks()">Применить</button>
-</div>
     <h1>Список задач</h1>
+    <div id="stats" class="stats">
+        Всего: <span id="statTotal">0</span> |
+        Выполнено: <span id="statCompleted">0</span> |
+        Осталось: <span id="statActive">0</span> |
+        Выполнение: <span id="statPercent">0</span>%
+    </div>
+    <div class="toolbar">
+        <input type="text" id="searchQ" placeholder="Поиск по названию">
+        <select id="searchStatus">
+            <option value="all" selected>Все</option>
+            <option value="active">Активные</option>
+            <option value="completed">Выполненные</option>
+        </select>
+        <button type="button" onclick="applyFilters()">Применить</button>
+    </div>
     <div id="tasks"></div>
+    <div class="pager">
+        <button id="prevBtn" onclick="changePage(-1)">Назад</button>
+        <span id="pageInfo"></span>
+        <button id="nextBtn" onclick="changePage(1)">Вперёд</button>
+        <select id="limitSelect" onchange="onLimitChange()">
+            <option value="10" selected>10</option>
+            <option value="5">5</option>
+            <option value="20">20</option>
+        </select>
+    </div>
     <h2>Добавить задачу</h2>
     <form id="taskForm">
         <input type="text" id="taskTitle" placeholder="Название задачи" maxlength="200" required>
@@ -32,33 +52,72 @@
     <div id="error" class="error"></div>
     <script>
         const errorBox = document.getElementById('error');
+        let currentPage = 1;
+        let currentLimit = 10;
         function showError(msg) {
             errorBox.textContent = msg || '';
         }
-        let currentPage = 1;
-let currentLimit = 10;
-async function loadTasks() {
-    const q = document.getElementById('searchQ').value.trim();
-    const status = document.getElementById('searchStatus').value;
-    const params = new URLSearchParams();
-    if (q) params.set('q', q);
-    if (status && status !== 'all') params.set('status', status);
-    const res = await fetch('/api/tasks?' + params.toString());
-    const tasks = await res.json();
-    const container = document.getElementById('tasks');
-    if (!tasks.length) {
-        container.innerHTML = '<p>Задачи не найдены</p>';
-        return;
-    }
-    container.innerHTML = tasks.map(t => `
-        <div class="task ${t.completed ? 'done' : ''}" data-id="${t.id}">
-            <input type="checkbox" ${t.completed ? 'checked' : ''} onchange="toggleTask(${t.id}, this.checked)">
-            <span class="title">${t.id}. ${t.title}</span>
-            <button onclick="editTask(${t.id})">Редактировать</button>
-            <button onclick="deleteTask(${t.id})">Удалить</button>
-        </div>
-    `).join('');
-}
+        function applyFilters() {
+            currentPage = 1;
+            loadTasks();
+        }
+        async function loadStats() {
+            const res = await fetch('/api/tasks/stats');
+            if (!res.ok) return;
+            const s = await res.json();
+            document.getElementById('statTotal').textContent = s.total;
+            document.getElementById('statCompleted').textContent = s.completed;
+            document.getElementById('statActive').textContent = s.active;
+            document.getElementById('statPercent').textContent = s.completion_percent;
+        }
+        async function loadTasks() {
+            const q = document.getElementById('searchQ').value.trim();
+            const status = document.getElementById('searchStatus').value;
+            const params = new URLSearchParams();
+            if (q) params.set('q', q);
+            if (status && status !== 'all') params.set('status', status);
+            params.set('page', currentPage);
+            params.set('limit', currentLimit);
+            const res = await fetch('/api/tasks?' + params.toString());
+            const data = await res.json();
+            if (!res.ok) {
+                showError(data.error || 'Ошибка загрузки');
+                return;
+            }
+            if (data.items.length === 0 && currentPage > 1 && data.total_pages > 0 && currentPage > data.total_pages) {
+                currentPage =
+data.total_pages;
+                return loadTasks();
+            }
+            const container = document.getElementById('tasks');
+            if (data.items.length === 0) {
+                container.innerHTML = '<p>Задачи не найдены</p>';
+            } else {
+                container.innerHTML = data.items.map(t => `
+                    <div class="task ${t.completed ? 'done' : ''}" data-id="${t.id}">
+                        <input type="checkbox" ${t.completed ? 'checked' : ''} onchange="toggleTask(${t.id}, this.checked)">
+                        <span class="title">${t.id}. ${t.title}</span>
+                        <button onclick="editTask(${t.id})">Редактировать</button>
+                        <button onclick="deleteTask(${t.id})">Удалить</button>
+                    </div>
+                `).join('');
+            }
+            document.getElementById('pageInfo').textContent =
+                `Страница ${data.page} из ${data.total_pages || 1} (всего: ${data.total})`;
+
+            document.getElementById('prevBtn').disabled = data.page <= 1;
+            document.getElementById('nextBtn').disabled =
+                data.total_pages === 0 || data.page >= data.total_pages;
+        }
+        function changePage(delta) {
+            currentPage += delta;
+            loadTasks();
+        }
+        function onLimitChange() {
+            currentLimit = Number(document.getElementById('limitSelect').value);
+            currentPage = 1;
+            loadTasks();
+        }
         async function toggleTask(id, completed) {
             showError('');
             const res = await fetch(`/api/tasks/${id}`, {
@@ -70,6 +129,7 @@ async function loadTasks() {
                 const data = await res.json().catch(() => ({}));
                 showError(data.error || 'Ошибка обновления');
             }
+            await loadStats();
             loadTasks();
         }
         async function editTask(id) {
@@ -85,6 +145,7 @@ async function loadTasks() {
                 const data = await res.json().catch(() => ({}));
                 showError(data.error || 'Ошибка редактирования');
             }
+            await loadStats();
             loadTasks();
         }
         async function deleteTask(id) {
@@ -95,6 +156,7 @@ async function loadTasks() {
                 const data = await res.json().catch(() => ({}));
                 showError(data.error || 'Ошибка удаления');
             }
+            await loadStats();
             loadTasks();
         }
         document.getElementById('taskForm').addEventListener('submit', async (e) => {
@@ -108,13 +170,15 @@ async function loadTasks() {
             });
             if (res.ok) {
                 document.getElementById('taskTitle').value = '';
+                await loadStats();
                 loadTasks();
             } else {
                 const data = await res.json().catch(() => ({}));
                 showError(data.error || 'Ошибка добавления');
             }
         });
+        loadStats();
         loadTasks();
-</script>
+    </script>
 </body>
 </html>

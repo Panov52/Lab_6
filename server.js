@@ -19,20 +19,36 @@ app.get('/api/tasks', (req, res) => {
     if (!['all', 'active', 'completed'].includes(status)) {
         return res.status(400).json({ error: 'Некорректный статус' });
     }
-    let sql = 'SELECT id, title, completed, created_at FROM tasks WHERE 1=1';
+    const page = req.query.page !== undefined ? Number(req.query.page) : 1;
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : 10;
+    if (!Number.isInteger(page) || page < 1) {
+        return res.status(400).json({ error: 'Некорректная страница' });
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+        return res.status(400).json({ error: 'Некорректный лимит' });
+    }
+    let where = 'WHERE 1=1';
     const params = [];
     if (q !== '') {
-        sql += ' AND lower_ru(title) LIKE lower_ru(?)';
+        where += ' AND lower_ru(title) LIKE lower_ru(?)';
         params.push(`%${q}%`);
     }
-    if (status === 'active') {
-        sql += ' AND completed = 0';
-    } else if (status === 'completed') {
-        sql += ' AND completed = 1';
-    }
-    sql += ' ORDER BY created_at DESC, id DESC';
-    const rows = db.prepare(sql).all(...params);
-    res.json(rows.map(r => ({ ...r, completed: !!r.completed })));
+    if (status === 'active') where += ' AND completed = 0';
+    if (status === 'completed') where += ' AND completed = 1';
+    const total = db.prepare(`SELECT COUNT(*) AS c FROM tasks ${where}`).get(...params).c;
+    const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
+    const offset = (page - 1) * limit;
+    const rows = db.prepare(
+        `SELECT id, title, completed, created_at FROM tasks ${where}
+         ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
+    ).all(...params, limit, offset);
+    res.json({
+        items: rows.map(r => ({ ...r, completed: !!r.completed })),
+        page,
+        limit,
+        total,
+        total_pages: totalPages
+    });
 });
 // POST /api/tasks
 app.post('/api/tasks', (req, res) => {
